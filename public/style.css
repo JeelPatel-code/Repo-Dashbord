@@ -868,3 +868,16 @@ details.raw pre { margin: 4px 0 0; padding: 8px 10px; background: var(--panel-2)
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; }
 }
+
+/* Python setup dialog */
+.py-checks { display: grid; gap: 6px; margin: 10px 0; }
+.py-check { display: grid; grid-template-columns: 22px 1fr auto; gap: 8px; align-items: start; padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--r); background: var(--panel); }
+.py-check .py-ic { font-weight: 700; text-align: center; line-height: 20px; }
+.py-check.ok .py-ic { color: var(--add); }
+.py-check.warn { border-color: var(--mod); background: var(--mod-soft); }
+.py-check.warn .py-ic { color: var(--mod); }
+.py-check.bad { border-color: var(--del); background: var(--del-soft); }
+.py-check.bad .py-ic { color: var(--del); }
+.py-detail { white-space: pre-wrap; overflow-wrap: anywhere; margin-top: 2px; }
+.py-settings { margin-top: 10px; }
+.py-settings summary { cursor: pointer; margin-bottom: 8px; }

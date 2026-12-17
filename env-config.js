@@ -1,4 +1,4 @@
-// Edit source environment files used by npm UI projects. Generated .env.ts is intentionally excluded.
+// Edit source environment files used by npm UI projects and Python projects. Generated .env.ts is intentionally excluded.
 'use strict';
 
 const fs = require('fs');
@@ -11,7 +11,7 @@ const fail = (status, message) => Object.assign(new Error(message), { status });
 const revisionOf = (text) => crypto.createHash('sha256').update(text).digest('hex');
 
 async function files(profile, workspacePath) {
-  if (profile.kind !== 'npm') throw fail(400, 'This project has no UI environment editor.');
+  if (profile.kind !== 'npm' && profile.kind !== 'python') throw fail(400, 'This project has no environment editor.');
   const project = await fsp.realpath(profile.cwd);
   const workspace = await fsp.realpath(workspacePath);
   const relative = path.relative(workspace, project);
@@ -20,6 +20,7 @@ async function files(profile, workspacePath) {
   for (const name of await fsp.readdir(project).catch(() => [])) {
     if (/^\.env(?:\.[A-Za-z0-9_-]+)?$/.test(name)) found.push(name);
   }
+  if (profile.kind === 'python') return found.sort(); // Python reads .env files only
   const envDir = path.join(project, 'src', 'environments');
   for (const name of await fsp.readdir(envDir).catch(() => [])) {
     if (/^environment(?:\.[A-Za-z0-9_-]+)?\.ts$/.test(name)) found.push(`src/environments/${name}`);

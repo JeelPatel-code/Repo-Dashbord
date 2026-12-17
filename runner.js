@@ -1,4 +1,4 @@
-// Run panel: find runnable projects in a folder (ASP.NET Core APIs, SharpSync, Angular apps) and start / stop
+// Run panel: find runnable projects in a folder (ASP.NET Core APIs, SharpSync, Angular apps, Python apps) and start / stop
 // them as background processes with live logs — so you don't need Visual Studio open just to run things.
 'use strict';
 
@@ -9,6 +9,7 @@ const net = require('net');
 const crypto = require('crypto');
 const { spawn, spawnSync } = require('child_process');
 const visualStudio = require('./vs-attach');
+const python = require('./python-project');
 
 const MAX_LOG_LINES = 4000;
 
@@ -43,7 +44,7 @@ function createRunner({ cleanEnv, listSubmodules }) {
     return m ? m[1].split(';').map((x) => x.trim()).filter(Boolean) : [];
   }
 
-  async function scanRepo(ws, rel) {
+  async function scanRepo(ws, rel, subPaths = new Set()) {
     const repoDir = path.resolve(ws.path, rel || '.');
     const out = [];
     const ents = await fsp.readdir(repoDir, { withFileTypes: true }).catch(() => []);
@@ -114,15 +115,29 @@ function createRunner({ cleanEnv, listSubmodules }) {
         url: port ? `http://localhost:${port}` : '', port,
       });
     }
+    // Python apps (Django, FastAPI, Flask, Streamlit, scripts): the repo itself, or else its first-level folders.
+    const pyBase = (sub) => ({ id: id(ws.id, rel, sub, 'python'), wsId: ws.id, repo: rel || '', name: sub || path.basename(repoDir) });
+    const rootPy = await python.profileFor(repoDir, pyBase(''));
+    if (rootPy) out.push(rootPy);
+    else {
+      for (const e of ents) {
+        if (!e.isDirectory() || python.SKIP_DIR.test(e.name) || python.VENV_NAMES.includes(e.name)) continue;
+        const sub = path.join(repoDir, e.name);
+        if (subPaths.has(path.relative(path.resolve(ws.path), sub).replace(/\\/g, '/'))) continue; // a submodule is scanned on its own
+        const p = await python.profileFor(sub, pyBase(e.name));
+        if (p) out.push(p);
+      }
+    }
     return out;
   }
 
   const profileCache = new Map(); // wsId -> { t, list }
   async function profiles(ws, force) {
     const hit = profileCache.get(ws.id);
-    if (!force && hit && Date.now() - hit.t < 60e3) return hit.list;
+    if (!force && hit && Date.now() - hit.t < 60e3) return hit.list.map((p) => (p.kind === 'python' ? python.describe(p) : p));
     const subs = await listSubmodules(ws.path).catch(() => []);
-    const list = (await Promise.all(['', ...subs.map((s) => s.path)].map((r) => scanRepo(ws, r)))).flat();
+    const subPaths = new Set(subs.map((s) => s.path.replace(/\\/g, '/').replace(/\/$/, '')));
+    const list = (await Promise.all(['', ...subs.map((s) => s.path)].map((r) => scanRepo(ws, r, r ? new Set() : subPaths)))).flat();
     for (const p of list) if (p.kind === 'sharpsync') p.info = await sharpSyncInfo(p.cwd);
     for (const p of list) p.folder = path.resolve(ws.path); // where its Visual Studio solution lives
     profileCache.set(ws.id, { t: Date.now(), list });
@@ -158,7 +173,7 @@ function createRunner({ cleanEnv, listSubmodules }) {
     for (const c of entry.clients) c.write(data);
   }
   function summary(e) {
-    return { id: e.profile.id, status: e.status, startedAt: e.startedAt, endedAt: e.endedAt, exitCode: e.exitCode, ready: e.ready, name: e.profile.name, wsId: e.profile.wsId, repo: e.profile.repo };
+    return { id: e.profile.id, status: e.status, startedAt: e.startedAt, endedAt: e.endedAt, exitCode: e.exitCode, ready: e.ready, setup: !!e.profile.setup, name: e.profile.name, wsId: e.profile.wsId, repo: e.profile.repo };
   }
 
   function watchServiceLogs(entry, dir) {
@@ -192,6 +207,8 @@ function createRunner({ cleanEnv, listSubmodules }) {
     try { return await startNow(profile, opts); } finally { startingNow.delete(profile.id); }
   }
   async function startNow(profile, opts) {
+    // Python: the interpreter, command and .env values are worked out at each start, so new settings / a new venv apply.
+    if (profile.kind === 'python' && !profile.setup) profile = { ...profile, ...(await python.prepareStart(profile)) };
     if (profile.port && !opts.ignorePort && (await portBusy(profile.port))) {
       throw Object.assign(new Error(`Port ${profile.port} is already in use — it may already be running in Visual Studio or in another folder.`), { status: 409, portBusy: true });
     }
@@ -210,6 +227,15 @@ function createRunner({ cleanEnv, listSubmodules }) {
     entry.exitCode = null;
     procs.set(profile.id, entry);
     const env = { ...cleanEnv(), DOTNET_CLI_TELEMETRY_OPTOUT: '1', DOTNET_NOLOGO: '1', FORCE_COLOR: '0', NG_CLI_ANALYTICS: 'false' };
+    if (profile.env) {
+      const { __PATH_PREFIX: prefix, ...extra } = profile.env;
+      Object.assign(env, extra);
+      if (prefix) {
+        const key = Object.keys(env).find((k) => k.toUpperCase() === 'PATH') || 'PATH';
+        env[key] = prefix + path.delimiter + (env[key] || '');
+      }
+    }
+    for (const note of profile.notes || []) addLine(entry, 'sys', note);
 
     const finish = (code) => {
       if (entry.stopTimer) { clearTimeout(entry.stopTimer); entry.stopTimer = null; }
@@ -242,7 +268,7 @@ function createRunner({ cleanEnv, listSubmodules }) {
       const onOut = (stream) => (text) => {
         push(entry, stream, text);
         // Mark "ready" when the app says it is listening (only for the last step).
-        if (i === steps.length - 1 && !entry.ready && /Now listening on|Application started|compiled successfully|Local:\s+http|Execution completed|Completed successfully|Dashboard service ready/i.test(text)) {
+        if (i === steps.length - 1 && !entry.ready && /Now listening on|Application started|compiled successfully|Local:\s+http|Execution completed|Completed successfully|Dashboard service ready|Uvicorn running on|Application startup complete|Running on http|Starting development server at|You can now view your Streamlit app|Local URL:\s+http|Serving on http/i.test(text)) {
           entry.ready = true;
           broadcast(entry);
         }
@@ -340,6 +366,12 @@ function createRunner({ cleanEnv, listSubmodules }) {
     stopAll(opts) { for (const id of procs.keys()) stop(id, opts); },
     sharpSyncInfo,
     debug,
+    // Python setup (create the venv, install packages) runs like a start, so its output shows in the same live log.
+    async setup(profile, steps) {
+      return start({ ...profile, steps, port: null, setup: true, url: '', notes: [], env: { PYTHONUNBUFFERED: '1', PYTHONIOENCODING: 'utf-8', PIP_DISABLE_PIP_VERSION_CHECK: '1', PIP_PROGRESS_BAR: 'off' } });
+    },
+    isActive: (profileId) => !!procs.get(profileId)?.proc,
+    portBusy,
   };
 }
 

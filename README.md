@@ -4,7 +4,7 @@ A local dashboard to see and manage many project folders on one screen. Each fol
 
 ## Windows desktop app
 
-Run `dist\Repo-Dashboard-Setup-2.3.0.exe`, then open **Repo Dashboard** from the Start menu or the desktop. It needs only git (and the tools you run from it: Claude / Cursor / Codex CLI, `dotnet`, `npm`). Node.js and a browser are not needed for the dashboard itself.
+Run `dist\Repo-Dashboard-Setup-2.3.0.exe`, then open **Repo Dashboard** from the Start menu or the desktop. It needs only git (and the tools you run from it: Claude / Cursor / Codex CLI, `dotnet`, `npm`, Python). Node.js and a browser are not needed for the dashboard itself.
 
 - The installer is not code-signed, so Windows may show "Windows protected your PC". Click **More info → Run anyway**.
 - **First start:** `config.json`, `secrets.json` and `automation-state.json` are copied from `D:\My dashbord` if they are there. You can import from another folder in ⚙ Settings → Desktop app. Screen preferences saved in the browser (theme, hidden repos, open cards, model choice) start fresh.
@@ -131,6 +131,7 @@ Click **▶ Run** in the top bar. The dashboard finds what can be run in each vi
 - **SharpSync** — runs in two steps, as its own README says: (1) `dotnet build -f net10.0 -p:Region=…`, (2) start `BrainPayroll.SharpSync.exe` from `binDebug
 et10.0` (it loads its DLLs and Scripts from that folder). If the build fails, SharpSync is not started. Before it runs you see every database from `App.config` (server and database name, no passwords), the DummyRun / ReleaseChannel / Environment values, a warning if a shared server is in the list, and you pick the region (UK / AUS). You must tick a box to confirm.
 - **npm start** for the Angular apps.
+- **Python apps** — Django, FastAPI, Flask, Streamlit and plain scripts (see *Python projects* below).
 
 For each project: ▶ Start, ■ Stop (stops the whole process tree), ⟳ Restart, 🌐 Open (when it is ready). The right side shows the live log with a filter, Copy, Clear, Auto-scroll and **Hide build warnings** (on by default). If the port is already in use (for example the API is already running in Visual Studio or in another folder) you are asked before starting. A green "N running" chip in the top bar shows what is still running. Projects stop when the dashboard server stops. Old .NET Framework projects (IIS Express) are not listed — they still need Visual Studio.
 
@@ -139,6 +140,29 @@ For each project: ▶ Start, ■ Stop (stops the whole process tree), ⟳ Restar
 Use **Config** beside a .NET project to edit its own `App.config`: appSettings and the attributes of other configuration sections, including `shielderConfiguration` / `cryptographyConfiguration`. Every current value is visible and editable. The **Connection strings** button at the top opens a separate form grouped by connection name, with individual fields for server, database, credentials and other options. Expand or collapse each connection, or use the controls for all groups; the open groups are remembered per project in this browser. Enter a SQL server once at the top and click **Apply to all SQL connections** to fill that server in each SQL connection of the selected project; existing ports are kept. The server entered at the top is also remembered per project in this browser. Saving writes connection values to `App.config`, keeps the rest of the XML, makes a timestamped backup beside the file, and asks you to restart a running project manually. If another tool changed the file while the editor was open, reopen it before saving.
 
 Use **Environment** beside an npm UI project to edit its `.env` files or `src/environments/environment*.ts` source files through labelled controls. Boolean flags have dropdowns; other values have text fields. The generated `src/environments/.env.ts` file is not offered because `npm run env` replaces it on each start. Environment saves preserve the rest of the source, make a timestamped backup, and require a UI project restart to apply.
+
+### Python projects
+
+A folder (or a first-level folder inside it, or a submodule) is a Python project when it has `pyproject.toml`, `requirements.txt`, `setup.py`, `setup.cfg`, `Pipfile`, `manage.py` or `environment.yml`. The dashboard reads the code to see what it is and how to start it:
+
+| Found | Started with (by the project's own Python) | Port |
+|---|---|---|
+| Django (`manage.py`) | `manage.py runserver 8000` | 8000 |
+| FastAPI (`app = FastAPI()`) | `-m uvicorn app.main:app --port 8000` (adds `--app-dir src` for a `src/` layout) | 8000 |
+| Flask (`app = Flask(__name__)`) | `-m flask --app app run --port 5000` | 5000 |
+| Streamlit | `-m streamlit run app.py --server.port 8501 --server.headless true` | 8501 |
+| Script | `main.py`, `app.py`, `run.py` or the file with `if __name__ == "__main__":` | none |
+
+**Which Python:** the interpreter set in Python setup; otherwise a virtual environment in the project (`.venv`, `venv`, `env`, using `Scripts\python.exe` on Windows); otherwise Poetry's or Pipenv's environment; otherwise the `py` launcher / `python` on the PATH (the check then warns that there is no virtual environment). The venv's `Scripts` folder is put first on PATH, `PYTHONUNBUFFERED=1` makes the output appear live, and the `.env` values are loaded into the environment.
+
+**▶ Start** first checks the environment. When everything is fine it starts straight away; otherwise it shows what needs attention, with **Start anyway**. **Python setup** shows the same check at any time:
+- **Python** — found, its version, and whether it matches `requires-python` from `pyproject.toml`.
+- **Virtual environment** — present, or **Create .venv** (`py -3 -m venv .venv`, or `uv venv` for uv projects).
+- **Packages** — every package in `requirements.txt` (including `-r` files), `pyproject.toml` (`[project] dependencies` or Poetry) or `Pipfile` is compared with what is installed. **Install packages** runs `pip install -r requirements.txt` / `pip install -e .` in the venv, or `uv sync`, `poetry install`, `pipenv install --dev` when the project uses that tool and it is installed. **Set up everything** does both. The output shows in the live log.
+- **Environment variables** — every variable in `.env.example` (or `.env.sample`, `.env.template`) must be in `.env` (or already set on the computer). **Create .env from example** copies the example (never over an existing file); **Environment** edits the `.env` values.
+- **Port** — warns when the port is already in use.
+
+**Start settings** (in Python setup, saved in `python-settings.json` in the data folder, not in the repo): the interpreter (full path to `python.exe`), the start command (what comes after `python`, for example `-m uvicorn app.main:app --reload --port 8001`), the port, the `.env` file name, and whether the dashboard loads `.env` (turn it off if the app loads it itself). Leave a box empty to use what was found. A project with changed settings shows a **custom** tag.
 
 ## Cost and billing safety
 
