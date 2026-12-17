@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Repo Dashboard</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%234f6bed'/><path d='M9 9h6v6H9zM17 9h6v6h-6zM9 17h6v6H9zM17 17h6v6h-6z' fill='white' opacity='.92'/></svg>" />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div class="top-progress" aria-hidden="true"></div>
+  <header class="topbar">
+    <button class="icon-btn" id="toggleSidebar" title="Show / hide folders" aria-label="Show or hide the folder sidebar">☰</button>
+    <div class="brand">Repo Dashboard</div>
+    <nav class="nav" id="viewSeg" aria-label="Views">
+      <button data-view="columns" class="active" title="Columns (1)">Columns</button>
+      <button data-view="matrix" title="Compare (2)">Compare</button>
+      <button data-view="run" title="Run (3)">Run</button>
+      <button data-view="jira" title="Jira (4)">Jira</button>
+      <button data-view="gitlab" title="GitLab (5)">GitLab</button>
+      <button data-view="factory" title="Factory (6)">Factory</button>
+    </nav>
+    <div class="top-status" id="topStatus">
+      <span class="busy-ind hidden" id="busyInd" role="status" aria-live="polite"></span>
+    </div>
+    <button class="icon-btn" id="themeBtn" title="Toggle theme" aria-label="Toggle theme">◐</button>
+    <button class="icon-btn" id="settingsBtn" title="Settings" aria-label="Settings">⚙</button>
+  </header>
+
+  <div class="layout">
+    <aside class="sidebar" id="sidebar" aria-label="Folders">
+      <div class="side-head">
+        <span>Folders</span>
+        <button class="btn sm" id="addBtn">+ Add</button>
+      </div>
+      <div id="wsList"></div>
+      <p class="hint" id="wsHint">Tick folders to show them. Same group name = shown together.</p>
+    </aside>
+
+    <main class="main" id="main">
+      <!-- Toolbar for the git views (Columns / Compare): the file filter and refresh only apply here. -->
+      <div class="ctxbar" id="ctxbar">
+        <span class="ctx-scope" id="ctxScope"></span>
+        <input id="search" class="input sm" type="search" placeholder="Filter files…  ( / )" aria-label="Filter changed files by name" />
+        <span id="ctxExtra"></span>
+        <span class="spacer"></span>
+        <span class="muted small" id="ctxScanned"></span>
+        <label class="chk" title="Refresh git status every 60 s while this window is focused"><input type="checkbox" id="autoRefresh" checked /> Auto refresh</label>
+        <button class="btn sm" id="refreshAll" title="Refresh git status of the shown folders (r)">⟳ Refresh</button>
+      </div>
+      <div id="board" class="board"></div>
+      <div id="matrix" class="matrix hidden"></div>
+      <div id="jira" class="jira hidden"></div>
+      <div id="gitlab" class="jira hidden"></div>
+      <div id="runview" class="runview hidden"></div>
+      <div id="factoryview" class="factoryview hidden"></div>
+    </main>
+  </div>
+
+  <!-- Agent dock -->
+  <section class="dock" id="dock" aria-label="AI agent">
+    <div class="dock-resize" id="dockResize" title="Drag to change the height · double-click to switch between full and half"></div>
+    <div class="dock-bar" id="dockBar">
+      <span class="dock-title">AI Agent</span>
+      <span class="dock-summary" id="dockSummary">No jobs yet</span>
+      <span class="spacer"></span>
+      <div class="seg dock-sizes" title="Panel size">
+        <button data-dsize="min" title="Minimize" aria-label="Minimize agent panel">▁</button>
+        <button data-dsize="mid" title="Half screen" aria-label="Half-height agent panel">▃</button>
+        <button data-dsize="max" title="Full screen" aria-label="Full-height agent panel">▇</button>
+      </div>
+    </div>
+    <div class="dock-body" id="dockBody">
+      <div class="composer">
+        <div class="comp-scroll">
+        <div class="comp-section">
+          <span class="label">Run in</span>
+          <div id="targets" class="targets"></div>
+        </div>
+        <div class="comp-section">
+          <span class="label">Quick prompts</span>
+          <div class="templates" id="templates"></div>
+        </div>
+        <textarea id="prompt" class="input" placeholder="What should the agent do?  Type / for skills and commands, @ to mention a file.  e.g. &quot;Summarise the uncommitted changes and flag risky ones&quot;"></textarea>
+        </div>
+        <div class="comp-footer">
+        <div class="composer-row">
+          <select id="agentSel" class="input sm" title="Which AI agent to use" aria-label="Agent">
+            <option value="claude">Claude Code</option>
+            <option value="cursor">Cursor Agent</option>
+            <option value="codex">Codex</option>
+          </select>
+          <select id="modelSel" class="input sm" title="Model — cheaper and faster, or smarter" aria-label="Model"></select>
+        </div>
+        <div class="composer-row">
+          <select id="modeSel" class="input sm" title="What the agent is allowed to do" aria-label="Permission mode">
+            <option value="plan">Read-only (plan)</option>
+            <option value="acceptEdits" selected>Can edit files</option>
+            <option value="bypassPermissions">Full auto (commands too)</option>
+          </select>
+        </div>
+        <button class="btn primary run-btn" id="runBtn">Run ▶ <span class="kbd">Ctrl+Enter</span></button>
+        </div>
+      </div>
+      <div class="dock-split" id="dockSplit" title="Drag to make this side wider or narrower"></div>
+      <div class="jobs">
+        <div class="job-tabs" id="jobTabs"></div>
+        <div class="job-view" id="jobView"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Diff drawer -->
+  <aside class="drawer" id="drawer" aria-label="File changes">
+    <div class="drawer-head">
+      <div class="drawer-titles">
+        <div class="drawer-title" id="diffTitle"></div>
+        <div class="muted mono small" id="diffSub"></div>
+      </div>
+      <div class="drawer-actions">
+        <button class="icon-btn" id="prevFile" title="Previous file (k)" aria-label="Previous file">↑</button>
+        <button class="icon-btn" id="nextFile" title="Next file (j)" aria-label="Next file">↓</button>
+        <button class="icon-btn" id="drawerWide" title="Wide / narrow" aria-label="Toggle wide panel">⤢</button>
+        <button class="icon-btn" id="diffClose" title="Close (Esc)" aria-label="Close">✕</button>
+      </div>
+    </div>
+    <div class="drawer-toolbar">
+      <div class="seg" id="modeSeg">
+        <button data-mode="changes">Changes</button>
+        <button data-mode="raw">Raw file</button>
+      </div>
+      <div class="seg" id="layoutSeg">
+        <button data-layout="unified">Unified</button>
+        <button data-layout="split">Side-by-side</button>
+      </div>
+      <label class="chk" id="wsWrap"><input type="checkbox" id="ignoreWs" /> Ignore whitespace</label>
+      <label class="chk"><input type="checkbox" id="wrapLines" /> Wrap</label>
+      <span class="spacer"></span>
+      <span class="small" id="diffStats"></span>
+      <span class="tb-actions" id="fileActions">
+        <button class="btn sm" id="fileStage">Stage</button>
+        <button class="btn sm danger" id="fileDiscard">Discard</button>
+      </span>
+      <button class="btn sm" id="copyPath">Copy path</button>
+      <button class="btn sm" id="diffOpen">VS Code</button>
+      <button class="btn sm" id="diffCursor">Cursor</button>
+    </div>
+    <div class="diffview" id="diffBody"></div>
+  </aside>
+
+  <div class="menu hidden" id="menu" role="menu"></div>
+
+  <!-- Modal -->
+  <div class="modal-bg hidden" id="modalBg">
+    <div class="modal" id="modal" role="dialog" aria-modal="true"></div>
+  </div>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <script src="app.js"></script>
+  <script src="jira-view.js"></script>
+  <script src="gitlab-view.js"></script>
+  <script src="mentions.js"></script>
+  <script src="connection-fields.js"></script>
+  <script src="run-view.js"></script>
+  <script src="factory-view.js"></script>
+</body>
+</html>

@@ -1,0 +1,13 @@
+config.json
+node_modules/
+secrets.json
+automation-state.json
+ca-bundle.pem
+dist/
+build/icon.ico
+backup-original/
+*.damaged-*
+*.tmp
+.edge-v2-test/
+.edge-v2-test*/
+.claude/

@@ -1,0 +1,59 @@
+{
+  "name": "repo-dashboard",
+  "productName": "Repo Dashboard",
+  "version": "2.3.0",
+  "private": true,
+  "author": "Repo Dashboard",
+  "description": "Dashboard to watch git changes across many project folders and their submodules, and run AI agents in several folders at once.",
+  "main": "desktop/main.js",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test",
+    "desktop": "electron .",
+    "icon": "node build/make-icon.js",
+    "dist": "node build/make-icon.js && electron-builder --win --x64"
+  },
+  "devDependencies": {
+    "electron": "44.4.5",
+    "electron-builder": "26.15.3"
+  },
+  "build": {
+    "appId": "com.repodashboard.desktop",
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "server.js",
+      "app-config.js",
+      "env-config.js",
+      "env-fields.js",
+      "store.js",
+      "jira.js",
+      "gitlab.js",
+      "automation.js",
+      "runner.js",
+      "vs-attach.js",
+      "factory.js",
+      "public/**/*",
+      "desktop/**/*",
+      "build/icon.ico",
+      "package.json"
+    ],
+    "npmRebuild": false,
+    "win": {
+      "target": "nsis",
+      "icon": "build/icon.ico",
+      "signExecutable": false
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Repo Dashboard",
+      "artifactName": "Repo-Dashboard-Setup-${version}.${ext}"
+    }
+  }
+}
