@@ -33,6 +33,7 @@
       "gitlab.js",
       "automation.js",
       "runner.js",
+      "python-project.js",
       "vs-attach.js",
       "factory.js",
       "public/**/*",

@@ -1,5 +1,5 @@
 'use strict';
-/* Run tab: start / stop backend APIs, SharpSync and npm apps found in your folders, with live logs. */
+/* Run tab: start / stop backend APIs, SharpSync, npm apps and Python apps found in your folders, with live logs. */
 
 const runState = {
   profiles: {},                          // wsId -> [profile]
@@ -18,7 +18,9 @@ const RUN_KIND = {
   'windows-service': { icon: '⚙️', label: 'Windows service' },
   sharpsync: { icon: '🗄️', label: 'SharpSync (database)' },
   npm: { icon: '🅰️', label: 'npm start' },
+  python: { icon: '🐍', label: 'Python' },
 };
+const kindLabel = (p) => (p.kind === 'python' ? `Python · ${p.frameworkLabel || 'app'}` : RUN_KIND[p.kind]?.label || p.kind);
 
 async function runEnter(force = false) {
   runState.loading = true;
@@ -46,7 +48,7 @@ const isActive = (st) => ['starting', 'running', 'stopping'].includes(st);
 function statusChip(id) {
   const s = runState.statuses[id];
   const st = s?.status || 'idle';
-  const label = st === 'running' ? (s.ready ? 'running · ready' : 'starting…') : st === 'idle' ? 'not running'
+  const label = st === 'running' ? (s.setup ? 'setting up…' : s.ready ? 'running · ready' : 'starting…') : st === 'idle' ? 'not running'
     : st === 'failed' ? `failed${s?.exitCode != null ? ` · exit ${s.exitCode}` : ''}` : st === 'exited' ? 'finished' : st;
   const icon = st === 'failed' ? '✗ ' : st === 'exited' ? '✓ ' : st === 'stopped' ? '■ ' : st === 'idle' ? '○ ' : '';
   return `<span class="run-st ${st}${s?.ready ? ' ready' : ''}">${isActive(st) ? '<span class="spin"></span>' : icon}${esc(label)}</span>`;
@@ -107,7 +109,8 @@ function runActions(p) {
     ? `<button class="btn sm danger" data-runstop="${esc(p.id)}" ${st === 'stopping' ? 'disabled' : ''} title="Stop the whole process tree">■ Stop</button><button class="btn sm" data-runrestart="${esc(p.id)}" title="Stop and start again">⟳ Restart</button>`
     : `<button class="btn sm primary" data-runstart="${esc(p.id)}">▶ ${p.kind === 'sharpsync' ? 'Run' : 'Start'}</button>`) +
     (active && p.assembly ? `<button class="btn sm" data-rundebug="${esc(p.id)}" title="Attach the Visual Studio debugger again (it attaches by itself on every Start)">🐞 Debug</button>` : '') +
-    (p.kind !== 'npm' ? `<button class="btn sm" data-runconfig="${esc(p.id)}" title="Edit this project's App.config">Config${runState.configChanged[p.id] && active ? ' · restart needed' : ''}</button>`
+    (p.kind === 'python' ? `<button class="btn sm" data-runpy="${esc(p.id)}" title="Check Python, the virtual environment, packages and .env values, and change how it starts">Python setup</button><button class="btn sm" data-runenv="${esc(p.id)}" title="Edit this project's .env files">Environment${runState.configChanged[p.id] && active ? ' · restart needed' : ''}</button>`
+      : p.kind !== 'npm' ? `<button class="btn sm" data-runconfig="${esc(p.id)}" title="Edit this project's App.config">Config${runState.configChanged[p.id] && active ? ' · restart needed' : ''}</button>`
       : `<button class="btn sm" data-runenv="${esc(p.id)}" title="Edit this UI project's environment files">Environment${runState.configChanged[p.id] && active ? ' · restart needed' : ''}</button>`) +
     (p.url && active && s?.ready ? `<a class="btn sm" href="${esc(p.url)}" target="_blank" rel="noopener" title="${esc(p.url)}">Open ↗</a>` : '');
 }
@@ -118,7 +121,7 @@ function renderRunInspectorHead(sel) {
   return `<div class="run-log-head">
     <div class="run-log-title">
       <div class="run-log-name"><b>${esc(sel.name)}</b> ${statusChip(sel.id)}</div>
-      <div class="muted small"><span>${esc(wsById(sel.wsId)?.name || sel.wsId)} › <span class="mono">${esc(sel.repo || '(root)')}</span></span> · ${esc(RUN_KIND[sel.kind]?.label || sel.kind)}${started ? ` · started ${esc(started)}` : ''}</div>
+      <div class="muted small"><span>${esc(wsById(sel.wsId)?.name || sel.wsId)} › <span class="mono">${esc(sel.repo || '(root)')}</span></span> · ${esc(kindLabel(sel))}${started ? ` · started ${esc(started)}` : ''}</div>
       <div class="muted small mono run-detail" title="${esc(sel.detail)}">${esc(sel.detail)}</div>
     </div>
     <div class="run-acts">${runActions(sel)}</div>
@@ -137,7 +140,7 @@ function renderRunRow(p) {
   const sel = runState.selected === p.id;
   return `<div class="run-row ${sel ? 'selected' : ''}" data-runsel="${esc(p.id)}" tabindex="0" role="button" aria-pressed="${sel}" aria-label="Show log of ${esc(p.name)} in ${esc(wsById(p.wsId)?.name || '')}">
     <div class="run-main">
-      <div class="run-name"><b>${esc(p.name)}</b> <span class="muted small mono">${esc(p.repo || '(root)')}</span> <span class="run-kind">${esc(RUN_KIND[p.kind]?.label || p.kind)}</span></div>
+      <div class="run-name"><b>${esc(p.name)}</b> <span class="muted small mono">${esc(p.repo || '(root)')}</span> <span class="run-kind">${esc(kindLabel(p))}</span>${p.custom ? ' <span class="run-kind" title="Start settings changed in Python setup">custom</span>' : ''}</div>
       <div class="run-row-st">${statusChip(p.id)}</div>
     </div>
     <div class="run-acts">${runActions(p)}</div>
@@ -268,6 +271,13 @@ async function runStart(id, extra = {}) {
     const c = await confirmSharpSync(p);
     if (!c) return;
     opts = { ...opts, ...c, confirmed: true };
+  }
+  // Python: check the environment first; only ask when something is wrong.
+  if (p.kind === 'python' && !extra.checked) {
+    let info;
+    try { info = await api('/api/run/python?' + qs({ ws: p.wsId, id })); }
+    catch (e) { return errorBox('Could not check the Python environment', e.message); }
+    if (!info.check.ok) return pythonSetup(id, { info, beforeStart: true });
   }
   openRunLog(id);
   try {
@@ -434,13 +444,13 @@ async function editRunConfig(id) {
 
 async function editRunEnv(id) {
   const p = findProfile(id);
-  if (!p || p.kind !== 'npm') return;
+  if (!p || (p.kind !== 'npm' && p.kind !== 'python')) return;
   let list;
   try { list = await api('/api/run/env?' + qs({ ws: p.wsId, id })); }
   catch (e) { return errorBox('Could not open environment files', e.message); }
-  if (!list.files.length) return errorBox('No environment files', 'No .env or src/environments/environment*.ts files were found in this project.');
+  if (!list.files.length) return errorBox('No environment files', p.kind === 'python' ? 'No .env file was found in this project. Python setup can create one from .env.example.' : 'No .env or src/environments/environment*.ts files were found in this project.');
   const d = dialog(`<h3>${esc(p.name)} · Environment files</h3>
-    <p class="muted small">Set each environment value below. Generated .env.ts is rebuilt by npm run env. Restart a running project after saving.</p>
+    <p class="muted small">${p.kind === 'python' ? 'Set each environment value below. The dashboard loads .env when it starts the project (change this in Python setup).' : 'Set each environment value below. Generated .env.ts is rebuilt by npm run env.'} Restart a running project after saving.</p>
     <select class="input config-env-select" aria-label="Environment file">${list.files.map((file) => `<option value="${esc(file)}">${esc(file)}</option>`).join('')}</select>
     <input class="input config-search" type="search" placeholder="Find a setting…" aria-label="Find an environment setting" />
     <div class="config-rows config-env-rows"></div>
@@ -494,6 +504,94 @@ async function editRunEnv(id) {
   await load();
 }
 
+// Python setup: what is checked before a start (Python, virtual environment, packages, .env values),
+// one-click fixes that run in the live log, and the start settings the user can override.
+const PY_FIX = {
+  'create-venv': { label: 'Create .venv', run: true },
+  'install-deps': { label: 'Install packages', run: true },
+  'create-env': { label: 'Create .env from example' },
+  'edit-env': { label: 'Edit .env' },
+};
+async function pythonSetup(id, { info, beforeStart = false } = {}) {
+  const p = findProfile(id);
+  if (!p || p.kind !== 'python') return;
+  if (!info) {
+    try { info = await api('/api/run/python?' + qs({ ws: p.wsId, id })); }
+    catch (e) { return errorBox('Could not check the Python environment', e.message); }
+  }
+  const c = info.check;
+  const icon = { ok: '✓', warn: '!', bad: '✗' };
+  const canSetupAll = c.items.some((i) => i.fix === 'create-venv') && c.items.some((i) => i.fix === 'install-deps' || i.id === 'deps');
+  const s = info.settings || {};
+  const df = info.defaults || {};
+  const d = dialog(`<h3>🐍 ${esc(p.name)} · ${beforeStart ? 'Check before starting' : 'Python setup'}</h3>
+    <p class="muted small">${esc(wsById(p.wsId)?.name || p.wsId)} › <span class="mono">${esc(p.repo || '(root)')}</span> · ${esc(df.framework || '')}${df.manager && df.manager !== 'pip' ? ' · ' + esc(df.manager) : ''}${c.entry ? ` · <span class="mono">${esc(c.entry)}</span>` : ''}</p>
+    ${beforeStart ? '<div class="err-box">Some things need attention before this project can start. Fix them below, or start anyway.</div>' : ''}
+    <div class="py-checks">${c.items.map((i) => `<div class="py-check ${i.status}">
+      <span class="py-ic" aria-hidden="true">${icon[i.status]}</span>
+      <div class="py-text"><b>${esc(i.label)}</b>${i.detail ? `<div class="muted small py-detail">${esc(i.detail)}</div>` : ''}</div>
+      ${i.fix && PY_FIX[i.fix] && !info.running ? `<button class="btn sm" data-pyfix="${esc(i.fix)}">${esc(PY_FIX[i.fix].label)}</button>` : ''}
+    </div>`).join('')}</div>
+    ${canSetupAll && !info.running ? '<p class="small"><button class="btn sm primary" data-pyfix="setup-all">Set up everything</button> <span class="muted">creates .venv and installs the packages, with the output in the log</span></p>' : ''}
+    ${info.running ? '<p class="muted small">The project (or a setup step) is running. Stop it to create the venv or install packages.</p>' : ''}
+    <details class="py-settings" ${beforeStart ? '' : 'open'}><summary><b>Start settings</b> <span class="muted small">leave a box empty to use what was detected</span></summary>
+      <div class="config-rows">
+        <div class="config-row"><label for="py-python">Python interpreter</label><input class="input mono" id="py-python" value="${esc(s.python || '')}" placeholder="${esc(c.python?.exe || 'Full path to python.exe')}" spellcheck="false" /></div>
+        <div class="config-row"><label for="py-command">Start command <span class="muted small">(after python)</span></label><input class="input mono" id="py-command" value="${esc(s.command || '')}" placeholder="${esc(df.command || 'main.py')}" spellcheck="false" /></div>
+        <div class="config-row"><label for="py-port">Port</label><input class="input mono" id="py-port" type="number" min="1" max="65535" value="${esc(s.port || '')}" placeholder="${esc(df.port || 'none')}" /></div>
+        <div class="config-row"><label for="py-envfile">.env file</label><input class="input mono" id="py-envfile" value="${esc(s.envFile || '')}" placeholder=".env" spellcheck="false" /></div>
+        <div class="config-row"><label for="py-loadenv">Load the .env file when starting</label><select class="input" id="py-loadenv"><option value="true" ${s.loadEnv !== false ? 'selected' : ''}>Yes</option><option value="false" ${s.loadEnv === false ? 'selected' : ''}>No, the app loads it itself</option></select></div>
+      </div>
+      <p class="small"><button class="btn sm" data-pysave>Save settings</button> <span class="muted">Examples: <span class="mono">-m uvicorn app.main:app --reload --port 8000</span> · <span class="mono">manage.py runserver 8001</span> · <span class="mono">-m flask --app app run --debug</span></span></p>
+    </details>
+    <div class="modal-actions"><button class="btn" data-pyrecheck>⟳ Check again</button><span class="spacer"></span><button class="btn" data-pyclose>${beforeStart ? 'Cancel' : 'Close'}</button>${!info.running ? `<button class="btn ${beforeStart ? '' : 'primary'}" data-pystart>${beforeStart ? 'Start anyway' : '▶ Start'}</button>` : ''}</div>`, 'wide config-dialog');
+  d.querySelector('[data-pyclose]').onclick = d.close;
+  d.querySelector('[data-pyrecheck]').onclick = () => { d.close(); pythonSetup(id, { beforeStart }); };
+  d.querySelector('[data-pystart]')?.addEventListener('click', () => { d.close(); runStart(id, { checked: true }); });
+  d.querySelector('[data-pysave]').onclick = async (e) => {
+    const settings = {
+      python: d.querySelector('#py-python').value, command: d.querySelector('#py-command').value,
+      port: d.querySelector('#py-port').value, envFile: d.querySelector('#py-envfile').value, loadEnv: d.querySelector('#py-loadenv').value === 'true',
+    };
+    e.target.disabled = true;
+    try {
+      const r = await api('/api/run/python/settings', { method: 'POST', body: { ws: p.wsId, id, settings } });
+      Object.assign(p, r.profile);
+      if (isActive(runStatusOf(id))) runState.configChanged[id] = true;
+      renderRun();
+      toast(isActive(runStatusOf(id)) ? 'Settings saved. Restart the project to use them.' : 'Settings saved.');
+      d.close();
+      pythonSetup(id, { beforeStart });
+    } catch (err) { errorBox('Could not save the settings', err.message); }
+    finally { e.target.disabled = false; }
+  };
+  d.querySelectorAll('[data-pyfix]').forEach((b) => b.onclick = async () => {
+    const fix = b.dataset.pyfix;
+    if (fix === 'edit-env') { d.close(); return editRunEnv(id); }
+    if (fix === 'create-env') {
+      try { const r = await api('/api/run/python/setup', { method: 'POST', body: { ws: p.wsId, id, action: fix } }); toast(`${r.file} created from ${r.from}. Fill in its values.`); }
+      catch (err) { return errorBox('Could not create the .env file', err.message); }
+      d.close();
+      await pythonSetup(id, { beforeStart });
+      return;
+    }
+    const what = fix === 'create-venv' ? 'create a virtual environment in .venv'
+      : fix === 'install-deps' ? `install the packages listed in ${c.deps?.source || 'the project'}${c.deps?.manager && c.deps.manager !== 'pip' ? ` with ${c.deps.manager}` : ''}`
+        : `create .venv and install the packages listed in ${c.deps?.source || 'the project'}`;
+    const go = await choose('Set up Python?', `This will ${what}. Packages are downloaded from the package index. The output is shown in the log.`, [{ label: 'Cancel', value: false }, { label: 'Run it', value: true, primary: true }]);
+    if (!go) return;
+    try {
+      openRunLog(id);
+      const r = await api('/api/run/python/setup', { method: 'POST', body: { ws: p.wsId, id, action: fix } });
+      runState.statuses[id] = r.status;
+      d.close();
+      renderRun();
+      updateRunIndicator();
+      toast(`Running: ${r.steps.join(' → ')}. Open Python setup again when it has finished.`, 6000);
+    } catch (err) { errorBox('Could not run the setup', err.message); }
+  });
+}
+
 // Small "▶ N running" chip in the top bar, so you always know something is still running.
 async function updateRunIndicator(fetchNow = false) {
   if (fetchNow) {
@@ -523,7 +621,7 @@ setTimeout(() => updateRunIndicator(true), 1500);
 
 document.addEventListener('click', (e) => {
   if (!e.target.closest('#runview')) return;
-  const t = e.target.closest('[data-runstart],[data-runstop],[data-runrestart],[data-rundebug],[data-runconfig],[data-runenv],[data-runsel]');
+  const t = e.target.closest('[data-runstart],[data-runstop],[data-runrestart],[data-rundebug],[data-runconfig],[data-runenv],[data-runpy],[data-runsel]');
   if (!t) return;
   if (t.dataset.rundebug) runDebug(t.dataset.rundebug);
   else if (t.dataset.runstart) runStart(t.dataset.runstart);
@@ -531,6 +629,7 @@ document.addEventListener('click', (e) => {
   else if (t.dataset.runrestart) runRestart(t.dataset.runrestart);
   else if (t.dataset.runconfig) editRunConfig(t.dataset.runconfig);
   else if (t.dataset.runenv) editRunEnv(t.dataset.runenv);
+  else if (t.dataset.runpy) pythonSetup(t.dataset.runpy);
   else if (t.dataset.runsel && !e.target.closest('a,button')) openRunLog(t.dataset.runsel);
 });
 document.addEventListener('keydown', (e) => {

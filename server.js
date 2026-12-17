@@ -15,6 +15,7 @@ const jira = require('./jira');
 const gitlab = require('./gitlab');
 const appConfig = require('./app-config');
 const envConfig = require('./env-config');
+const pythonProject = require('./python-project');
 
 const PORT = Number(process.env.PORT) || 4545;
 const HOST = '127.0.0.1';
@@ -1644,6 +1645,39 @@ async function handle(req, res) {
     if (!prof) throw httpError(404, 'This run profile was not found. Click Find projects.');
     return send(res, 200, await envConfig.save(prof, ws.path, b.file, b.revision, b.changes));
   }
+  // ---- Python projects: environment check, settings the user can override, and setup (venv, packages, .env)
+  if (p === '/api/run/python' && req.method === 'GET') {
+    const ws = getWs(q.ws);
+    const prof = await runner.findProfile(ws, String(q.id || ''));
+    if (!prof || prof.kind !== 'python') throw httpError(404, 'This Python project was not found. Click Find projects.');
+    const busy = !runner.isActive(prof.id) && prof.port ? await runner.portBusy(prof.port) : false;
+    return send(res, 200, {
+      check: await pythonProject.check(prof, { portBusy: busy }),
+      settings: pythonProject.settingsOf(prof.id),
+      defaults: pythonProject.defaults(prof),
+      running: runner.isActive(prof.id),
+    });
+  }
+  if (p === '/api/run/python/settings' && req.method === 'POST') {
+    const b = await readBody(req);
+    const ws = getWs(b.ws);
+    const prof = await runner.findProfile(ws, String(b.id || ''));
+    if (!prof || prof.kind !== 'python') throw httpError(404, 'This Python project was not found. Click Find projects.');
+    const settings = pythonProject.saveSettings(prof, b.settings || {});
+    pythonProject.describe(prof);
+    return send(res, 200, { ok: true, settings, profile: { id: prof.id, port: prof.port, url: prof.url, detail: prof.detail, custom: prof.custom } });
+  }
+  if (p === '/api/run/python/setup' && req.method === 'POST') {
+    const b = await readBody(req);
+    const ws = getWs(b.ws);
+    const prof = await runner.findProfile(ws, String(b.id || ''));
+    if (!prof || prof.kind !== 'python') throw httpError(404, 'This Python project was not found. Click Find projects.');
+    if (b.action === 'create-env') return send(res, 200, await pythonProject.createEnv(prof));
+    if (!['create-venv', 'install-deps', 'setup-all'].includes(b.action)) throw httpError(400, 'Unknown setup action.');
+    if (runner.isActive(prof.id)) throw httpError(409, 'Stop the project first.');
+    const steps = await pythonProject.setupSteps(prof, b.action);
+    return send(res, 200, { ok: true, status: await runner.setup(prof, steps), steps: steps.map((x) => x.label) });
+  }
   if (p === '/api/run/start' && req.method === 'POST') {
     const b = await readBody(req);
     const ws = getWs(b.ws);
@@ -1690,7 +1724,7 @@ async function handle(req, res) {
   if (p === '/api/version' && req.method === 'GET') {
     let changedAt = 0;
     // The installed desktop app only changes when it is installed again, which restarts it.
-    for (const f of DESKTOP ? [] : ['server.js', 'store.js', 'jira.js', 'gitlab.js', 'automation.js', 'runner.js', 'factory.js']) {
+    for (const f of DESKTOP ? [] : ['server.js', 'store.js', 'jira.js', 'gitlab.js', 'automation.js', 'runner.js', 'factory.js', 'python-project.js']) {
       try { changedAt = Math.max(changedAt, fs.statSync(path.join(ROOT, f)).mtimeMs); } catch {}
     }
     return send(res, 200, { startedAt: SERVER_STARTED, codeChangedAt: changedAt, outdated: changedAt > SERVER_STARTED + 1000 });
